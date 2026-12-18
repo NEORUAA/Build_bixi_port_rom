@@ -204,7 +204,7 @@ def publish(dest, info):
     print(output / name)
 
 
-def main(base_zip, donor_zip):
+def main(base_zip, donor_zip, *, disposable=False):
     info = {"bixi": ota.metadata(base_zip, "bixi"),
             "hongkong": ota.metadata(donor_zip, "hongkong")}
     if info["bixi"]["sdk"] != info["hongkong"]["sdk"]:
@@ -218,6 +218,9 @@ def main(base_zip, donor_zip):
         donor = dest / "hongkong"
         info["bixi"]["sha256"] = ota.extract(base_zip, base, (*super_image.HARDWARE, *super_image.SYSTEM, "boot", "vbmeta", "vbmeta_system"))
         info["hongkong"]["sha256"] = ota.extract(donor_zip, donor, ("system", "system_ext", "vbmeta_system", "mi_ext", "product"))
+        if disposable:
+            base_zip.unlink()
+            donor_zip.unlink()
         package_images(base, donor, dest, info)
 
 

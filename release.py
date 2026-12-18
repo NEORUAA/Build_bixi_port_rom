@@ -1,0 +1,87 @@
+"""Split the verified ROM, then publish a complete GitHub release."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import zipfile
+
+VOLUME_SIZE = 1536 * 1024**2
+
+
+def prepare(package, folder):
+    with zipfile.ZipFile(package) as archive:
+        info = json.loads(archive.read("build.json"))
+    folder.mkdir()
+    package_hash = hashlib.sha256()
+    checksums = []
+    with package.open("rb") as source:
+        while source.peek(1):
+            part = folder / f"{package.name}.{len(checksums) + 1:03d}"
+            digest = hashlib.sha256()
+            remaining = VOLUME_SIZE
+            with part.open("wb") as target:
+                while remaining:
+                    block = source.read(min(remaining, 4 * 1024**2))
+                    if not block:
+                        break
+                    target.write(block)
+                    package_hash.update(block)
+                    digest.update(block)
+                    remaining -= len(block)
+            checksums.append(f"{digest.hexdigest()}  {part.name}\n")
+    (folder / "SHA256SUMS.txt").write_text("".join(checksums))
+    base = info["bixi"]["version"]
+    donor = info["hongkong"]["version"]
+    notes = f"""适用于已解锁、当前为 A 槽且运行对应底包的 Xiaomi MIX Flip 2（bixi）。
+
+- 底包 `{base}`
+- 移植源 `{donor}`
+- 内置 {len(info['apps'])} 个应用更新，功能配置随系统加载。
+
+下载全部 {len(checksums)} 个分卷到同一目录，使用 7-Zip 从 `.zip.001` 打开并解压。
+Linux 或 macOS 可先合并为完整 ZIP。
+
+```sh
+cat {package.name}.[0-9][0-9][0-9] > {package.name}
+```
+
+分卷校验见 `SHA256SUMS.txt`。合并后 ZIP 的 SHA-256 为 `{package_hash.hexdigest()}`。
+
+请按仓库 README 中的刷入步骤操作。整包会重写 super，请使用同一构建的两张 vbmeta 镜像。
+"""
+    return donor, notes
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *args], text=True).strip()
+
+
+def publish(folder, donor, notes):
+    tag = f"{donor}-{os.environ['GITHUB_RUN_ID']}.{os.environ['GITHUB_RUN_ATTEMPT']}"
+    gh("release", "create", tag, "--draft", "--target", os.environ["GITHUB_SHA"],
+       "--title", f"MIX Flip 2 · {donor}", "--notes", notes)
+    expected = {}
+    for path in sorted(folder.iterdir()):
+        with path.open("rb") as source:
+            expected[path.name] = "sha256:" + hashlib.file_digest(source, "sha256").hexdigest()
+        print(f"Uploading {path.name}", flush=True)
+        for attempt in range(3):
+            try:
+                gh("release", "upload", tag, str(path), "--clobber")
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 2:
+                    raise
+                time.sleep(10)
+    assets = json.loads(gh("release", "view", tag, "--json", "assets"))["assets"]
+    if {a["name"]: a["digest"] for a in assets if a["state"] == "uploaded"} != expected:
+        raise ValueError("Release asset verification failed")
+    print(gh("release", "edit", tag, "--draft=false", "--latest"))
+
+
+if __name__ == "__main__":
+    package, = Path("out").glob("bixi-super-*_hongkong-*.zip")
+    folder = Path("release")
+    publish(folder, *prepare(package, folder))

@@ -1,6 +1,6 @@
 # MIX Flip 2 · hongkong 系统移植
 
-在 **Actions → Build bixi port → Run workflow** 填入两个官方全量 OTA 的 HTTPS 直链。构建结束后从 Artifacts 下载并解压，内层 ZIP 文件名包含两边的系统版本。
+在 **Actions → Build bixi port → Run workflow** 填入两个官方全量 OTA 的 HTTPS 直链。构建通过后自动发布到 [Releases](https://github.com/NEORUAA/Build_bixi_port_rom/releases)。下载同一版本的全部分卷，用 7-Zip 从 `.zip.001` 打开并解压。也可按发布说明合并分卷，校验完整 ZIP 后再解压。
 
 | 输入 | 设备 | 取用内容 |
 | --- | --- | --- |

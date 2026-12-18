@@ -12,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -25,6 +25,7 @@ jobs:
       - name: Prepare ephemeral runner
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/{emulator,platforms,system-images,ndk} /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h .
           sudo apt-get update
           sudo apt-get install -y liblz4-dev libuuid1 uuid-dev libtool autoconf automake libselinux1-dev libattr1-dev
           curl -fsSL https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz -o dumper.tar.gz
@@ -51,11 +52,12 @@ jobs:
           mkdir ota
           curl --proto '=https' --retry 3 -fLsS -o ota/bixi-ota_full-base.zip -- "$BASE_URL"
           curl --proto '=https' --retry 3 -fLsS -o ota/hongkong-ota_full-donor.zip -- "$DONOR_URL"
-          python3 build.py ota/bixi-ota_full-base.zip ota/hongkong-ota_full-donor.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bixi-hongkong-experimental
-          path: out/bixi-super-*_hongkong-*.zip
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
+          python3 -u - <<'PY'
+          from pathlib import Path
+          import build
+          build.main(Path('ota/bixi-ota_full-base.zip'), Path('ota/hongkong-ota_full-donor.zip'), disposable=True)
+          PY
+      - name: Publish verified release volumes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u release.py
