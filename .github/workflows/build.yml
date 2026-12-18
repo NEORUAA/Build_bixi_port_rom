@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       bixi:
-        description: Public HTTPS URL for bixi OS4.0.5.0.XOHCNXM full OTA
+        description: Public HTTPS URL for bixi full OTA
         required: true
         type: string
       hongkong:
-        description: Public HTTPS URL for hongkong OS4.0.100.1.XFRCNXM full OTA
+        description: Public HTTPS URL for hongkong full OTA
         required: true
         type: string
 
@@ -39,7 +39,7 @@ jobs:
           make -j2
           sudo make install
           sudo ldconfig
-      - name: Download and build pinned images
+      - name: Download and build images
         env:
           BASE_URL: ${{ inputs.bixi }}
           DONOR_URL: ${{ inputs.hongkong }}
@@ -47,11 +47,11 @@ jobs:
           mkdir ota
           curl --proto '=https' --retry 3 -fLsS -o ota/bixi-ota_full-base.zip -- "$BASE_URL"
           curl --proto '=https' --retry 3 -fLsS -o ota/hongkong-ota_full-donor.zip -- "$DONOR_URL"
-          python3 build.py ota
+          python3 build.py ota/bixi-ota_full-base.zip ota/hongkong-ota_full-donor.zip
       - uses: actions/upload-artifact@v4
         with:
           name: bixi-hongkong-experimental
-          path: out/bixi-hongkong.zip
+          path: out/bixi-*_hongkong-*.zip
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
