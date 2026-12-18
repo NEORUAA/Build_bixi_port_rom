@@ -11,6 +11,8 @@ import sys
 import tempfile
 import zipfile
 
+import apps
+import features
 import ota
 import policy
 
@@ -139,6 +141,24 @@ def sign(dest, base, indexes):
         raise ValueError("Unexpected changes to bixi AVB descriptors")
 
 
+def package_extras(base, donor, dest, info):
+    for root in (base, donor):
+        for part, folder in (("product", "prod"), ("mi_ext", "mix")):
+            run("fsck.erofs", "--no-preserve", f"--extract={root / folder}", root / f"{part}.img")
+    items = apps.select(base / "prod", donor / "prod")
+    print(f"Selected {len(items)} signed updates")
+    features.module(dest / "features.zip", base, donor, info)
+    name = f"extras-{info['bixi']['version']}_hongkong-{info['hongkong']['version']}.zip"
+    with zipfile.ZipFile(dest / name, "w") as archive:
+        apps.write_apps(archive, donor / "prod", info, items)
+        archive.write(dest / "features.zip", "features.zip")
+        archive.write("install_apps.py")
+    with zipfile.ZipFile(dest / name) as archive:
+        if archive.testzip() is not None:
+            raise ValueError("Extras ZIP verification failed")
+    return dest / name
+
+
 def package_images(base, donor, dest, info):
     base_props = properties(base)
     props = properties(donor)
@@ -173,6 +193,8 @@ def package_images(base, donor, dest, info):
     with zipfile.ZipFile(package) as archive:
         if archive.testzip() is not None:
             raise ValueError("ZIP verification failed")
+    extras = package_extras(base, donor, dest, info)
+    extras.replace(output / extras.name)
     package.replace(output / name)
     print(output / name)
 
@@ -190,7 +212,7 @@ def main(base_zip, donor_zip):
         base = dest / "bixi"
         donor = dest / "hongkong"
         info["bixi"]["sha256"] = ota.extract(base_zip, base, (*PARTS, "product", "boot"))
-        info["hongkong"]["sha256"] = ota.extract(donor_zip, donor, ("system", "system_ext", "vbmeta_system", "mi_ext"))
+        info["hongkong"]["sha256"] = ota.extract(donor_zip, donor, ("system", "system_ext", "vbmeta_system", "mi_ext", "product"))
         package_images(base, donor, dest, info)
 
 

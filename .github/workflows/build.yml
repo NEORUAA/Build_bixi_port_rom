@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - name: Prepare ephemeral runner
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/{emulator,platforms,system-images,ndk} /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           sudo apt-get update
           sudo apt-get install -y liblz4-dev libuuid1 uuid-dev libtool autoconf automake libselinux1-dev libattr1-dev
           curl -fsSL https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz -o dumper.tar.gz
@@ -51,7 +51,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bixi-hongkong-experimental
-          path: out/bixi-*_hongkong-*.zip
+          path: |
+            out/bixi-*_hongkong-*.zip
+            out/extras-*_hongkong-*.zip
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
