@@ -7,6 +7,7 @@ import tempfile
 from apps import sha
 
 # Physical geometry and group ceiling from bixi LP metadata, independent of OTA version.
+TARGET = "a"
 SIZE = 11 * 1024**3
 LIMIT = SIZE - 10 * 1024**2
 HARDWARE = ("odm", "vendor", "vendor_dlkm", "system_dlkm", "mi_product")
@@ -31,7 +32,7 @@ def pack(base, dest):
         group = f"qti_dynamic_partitions_{slot}"
         args.extend(["--group", f"{group}:{LIMIT}"])
         for name, path in images.items():
-            size = sizes[name] if slot == "a" else 0
+            size = sizes[name] if slot == TARGET else 0
             args.extend(["--partition", f"{name}_{slot}:readonly:{size}:{group}"])
             if size:
                 args.extend(["--image", f"{name}_{slot}={path}"])
@@ -41,15 +42,16 @@ def pack(base, dest):
         subprocess.run(["simg2img", output, raw], check=True)
         if raw.stat().st_size != SIZE:
             raise ValueError("Unexpected expanded super size")
+        other = "b" if TARGET == "a" else "a"
         for slot in ("0", "1"):
             layout = json.loads(subprocess.check_output(["lpdump", "-j", "-s", slot, raw]))
             actual = {p["name"]: int(p.get("size", 0)) for p in layout["partitions"]}
             for name, size in sizes.items():
-                if actual.get(name + "_a") != size or actual.get(name + "_b") != 0:
+                if actual.get(f"{name}_{TARGET}") != size or actual.get(f"{name}_{other}") != 0:
                     raise ValueError(f"Incorrect {name} allocation in metadata {slot}")
         for name, path in images.items():
-            subprocess.run(["lpunpack", "-p", name + "_a", raw, temp], check=True)
-            unpacked = Path(temp) / f"{name}_a.img"
+            subprocess.run(["lpunpack", "-p", f"{name}_{TARGET}", raw, temp], check=True)
+            unpacked = Path(temp) / f"{name}_{TARGET}.img"
             if sha(unpacked) != sha(path):
                 raise ValueError(f"Super round trip failed: {name}")
             unpacked.unlink()

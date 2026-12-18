@@ -34,7 +34,7 @@ def prepare(package, folder):
     (folder / "SHA256SUMS.txt").write_text("".join(checksums))
     base = info["bixi"]["version"]
     donor = info["hongkong"]["version"]
-    notes = f"""适用于已解锁的 Xiaomi MIX Flip 2（bixi）。本包从 A 槽启动，刷入前请按 README 核对 A 槽启动镜像和固件兼容性。
+    notes = f"""适用于已解锁的 Xiaomi MIX Flip 2（bixi）。包含底包 OTA 固件及保数据线刷脚本，自动识别当前槽位。
 
 - 构建底包 `{base}`
 - 移植源 `{donor}`
@@ -49,7 +49,7 @@ cat {package.name}.[0-9][0-9][0-9] > {package.name}
 
 分卷校验见 `SHA256SUMS.txt`。合并后 ZIP 的 SHA-256 为 `{package_hash.hexdigest()}`。
 
-请按仓库 README 中的刷入步骤操作。整包会重写 super，请使用同一构建的两张 vbmeta 镜像。
+完整解压后，使用 Python 3.11+ 和 Android Platform Tools。Windows 运行 `flash_keep_data.bat`，macOS 和 Linux 运行 `sh flash_keep_data.sh`。按 README 核对防回滚条件，选择 `ksu`、`stock` 或 `keep`。整包重写 super 及目标槽固件，保留用户数据分区。
 """
     return donor, notes
 

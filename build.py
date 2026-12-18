@@ -14,12 +14,14 @@ import apps
 import erofs
 import super_image
 import features
+import firmware
+from flash import SYSTEM
 import ota
 import policy
 
 WORK = Path("work")
 AVB = WORK / "avbtool.py"
-PARTS = ("super", "vbmeta_system", "vbmeta")
+SCRIPTS = ("flash.py", "flash_keep_data.bat", "flash_keep_data.sh")
 
 
 def digest(path):
@@ -181,21 +183,26 @@ def package_images(base, donor, dest, info):
     rebuild(base, donor, dest, info, props)
     sign(dest, base, indexes)
     info["partitions"] = super_image.pack(base, dest)
-    publish(dest, info)
+    publish(dest, info, base)
 
 
-def publish(dest, info):
+def publish(dest, info, base):
+    info["super_size"] = super_image.SIZE
+    info["target_slot"] = super_image.TARGET
+    files = firmware.collect(base, dest, info)
+    files.update({f"{part}.img": dest / f"{part}.img" for part in SYSTEM})
+    files.update({script: Path(__file__).with_name(script) for script in SCRIPTS})
+    files["build.json"] = dest / "build.json"
+    files["build.json"].write_text(json.dumps(info, indent=2))
     output = Path("out")
     output.mkdir(exist_ok=True)
-    name = f"bixi-super-{info['bixi']['version']}_hongkong-{info['hongkong']['version']}.zip"
+    name = f"bixi-super-fastboot-{info['bixi']['version']}_hongkong-{info['hongkong']['version']}.zip"
     package = dest / name
     with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr("build.json", json.dumps(info, indent=2))
         checksums = []
-        for part in PARTS:
-            path = dest / f"{part}.img"
-            archive.write(path, path.name)
-            checksums.append(f"{digest(path)}  {path.name}\n")
+        for name_in_zip, path in files.items():
+            archive.write(path, name_in_zip)
+            checksums.append(f"{digest(path)}  {name_in_zip}\n")
         archive.writestr("SHA256SUMS", "".join(checksums))
     with zipfile.ZipFile(package) as archive:
         if archive.testzip() is not None:
@@ -216,7 +223,8 @@ def main(base_zip, donor_zip, *, disposable=False):
         dest = Path(temp)
         base = dest / "bixi"
         donor = dest / "hongkong"
-        info["bixi"]["sha256"] = ota.extract(base_zip, base, (*super_image.HARDWARE, *super_image.SYSTEM, "boot", "vbmeta", "vbmeta_system"))
+        parts = firmware.inventory(base_zip, super_image.HARDWARE + super_image.SYSTEM)
+        info["bixi"]["sha256"] = ota.extract(base_zip, base, parts)
         info["hongkong"]["sha256"] = ota.extract(donor_zip, donor, ("system", "system_ext", "vbmeta_system", "mi_ext", "product"))
         if disposable:
             base_zip.unlink()

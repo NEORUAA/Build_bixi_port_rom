@@ -11,7 +11,7 @@
 
 ## 本地构建
 
-准备 Python 3.11+、OpenSSL 3、curl、payload-dumper-go 2.1.0、带 LZ4 的 erofs-utils 1.9.4、[lptools](https://github.com/sekaiacg/lptools/releases/tag/lptools-260109)（lpmake、lpdump、lpunpack、simg2img）和 Android SDK Build Tools（aapt2、apksigner 和 Java）。将工具加入 PATH，或用 ANDROID_HOME 指定 SDK。按底包、移植包的顺序指定 ZIP，文件名可以自定义。
+准备 [KernelSU 官方 ksud](https://github.com/tiann/KernelSU/releases)（可用 KSUD 指定路径）、lz4、Python 3.11+、OpenSSL 3、curl、payload-dumper-go 2.1.0、带 LZ4 的 erofs-utils 1.9.4、[lptools](https://github.com/sekaiacg/lptools/releases/tag/lptools-260109)（lpmake、lpdump、lpunpack、simg2img）和 Android SDK Build Tools（aapt2、apksigner 和 Java）。将工具加入 PATH，或用 ANDROID_HOME 指定 SDK。按底包、移植包的顺序指定 ZIP，文件名可以自定义。
 
 ```sh
 python3 build.py /path/to/bixi.zip /path/to/hongkong.zip
@@ -23,14 +23,16 @@ python3 build.py /path/to/bixi.zip /path/to/hongkong.zip
 
 ## 一体包
 
-构建输出 `out/bixi-super-<底包版本>_hongkong-<移植源版本>.zip`，解压后使用 fastboot 刷入。应用和功能随系统加载，无需安装模块或运行应用安装脚本。
+构建输出 `out/bixi-super-fastboot-<底包版本>_hongkong-<移植源版本>.zip`，解压后使用 fastboot 刷入。应用和功能随系统加载，无需安装模块或运行应用安装脚本。
 
 | 文件 | 内容 |
 | --- | --- |
 | super.img | Android sparse 镜像，包含全部 9 个逻辑分区 |
 | vbmeta.img、vbmeta_system.img | 本次构建配套的 AVB 校验信息 |
 | build.json | 两包来源、分区字节数、应用清单、功能配置与回滚索引 |
-| SHA256SUMS | 三张镜像的 SHA-256 |
+| firmware-update/ | 底包 OTA 提供的非动态固件及 KernelSU 修补版 init_boot |
+| flash_keep_data.bat、flash_keep_data.sh、flash.py | Windows、macOS、Linux 保数据线刷入口 |
+| SHA256SUMS | 镜像、脚本与构建清单的 SHA-256 |
 
 物理 super 容量按 bixi 的 11 GiB 布局设置，采用 Virtual A/B。构建按每个镜像加上 AVB 后的大小分配逻辑分区，超过分区组上限时停止。打包后解开 sparse 镜像，读取两份槽位元数据并逐个提取 A 槽分区校验 SHA-256。
 
@@ -41,26 +43,31 @@ python3 build.py /path/to/bixi.zip /path/to/hongkong.zip
 
 重建的分区使用 SHA-256 哈希树，省略 FEC。本地签名密钥存放在 `work/port.pem`，临时 Actions runner 每次生成新密钥。
 
-## 刷入范围
+## 保数据线刷
 
-适用于已解锁的 Xiaomi MIX Flip 2（bixi）。构建底包版本标明镜像来源。包内仅 A 槽包含系统数据，刷入后必须从 A 槽启动。
+适用于 Bootloader 已解锁的 Xiaomi MIX Flip 2（bixi）。先备份重要数据，核对 Release 的分卷及整包校验值，完整解压到电脑。安装 Python 3.11+ 和 Android Platform Tools，将 fastboot 加入 PATH。手机进入 Bootloader Fastboot 模式。
 
-刷入前在 bootloader fastboot 模式下运行 `fastboot getvar current-slot`，确认没有待合并的 OTA 快照，并核对机型、分区容量及文件摘要。
-
-- 当前为 A 槽时，确认现有启动镜像和固件兼容本包。使用构建底包对应的固件最便于核对。
-- 当前为 B 槽时，先核实 A 槽的 boot、init_boot、vendor_boot 等启动镜像、固件及所需的 KernelSU 补丁。B 槽的启动镜像和补丁不会随切槽迁移。若无法确认 A 槽可用，请先暂停刷入。写入 super 会覆盖原 B 槽的逻辑分区。
-
-使用过旧版 Bixi HyperOS Features 的设备请先停用该模块。确认以上条件后依次写入同一构建的镜像。
+Windows 双击 `flash_keep_data.bat`，macOS 和 Linux 在解压目录运行 `sh flash_keep_data.sh`。也可以直接使用 Python。
 
 ```sh
-fastboot flash super super.img
-fastboot flash vbmeta_system_a vbmeta_system.img
-fastboot flash vbmeta_a vbmeta.img
+python3 flash.py --verify-only
+python3 flash.py --check --mode ksu
+python3 flash.py --mode ksu
 ```
 
-三次写入均成功后，若当前为 B 槽，执行 `fastboot set_active a`。再次运行 `fastboot getvar current-slot`，确认返回 `a` 后执行 `fastboot reboot`。
+第一条只校验包，第二条连接设备预检，第三条列出写入计划，输入 `FLASH` 后开始。多设备时加 `--serial SERIAL`。需要停留在 fastboot 时加 `--no-reboot`。
 
-刷入命令保留现有 boot、init_boot、vendor_boot、userdata 和 metadata。跨固件版本及从 B 槽起刷的场景仍待实测。
+| 模式 | init_boot 处理 |
+| --- | --- |
+| ksu | 使用本次底包修补的官方 KernelSU LKM 镜像，适合跨槽或更换底包 |
+| stock | 使用底包原版，原有 init_boot Root 会失效 |
+| keep | 目标槽与当前槽相同，且现有补丁来自完全相同的底包时跳过 init_boot，需输入底包版本确认 |
+
+构建从签名 OTA 获取物理分区清单，从 boot 内核识别 KMI，使用 ksud 修补同一底包的 init_boot。新增未知分区或无法识别内核时会停止构建，待核对兼容性。包内两张 vbmeta 来自本次移植签名。官方线刷包独有的分区镜像不会从其他版本补入。
+
+脚本从构建清单读取目标槽。当前布局在 A 槽放置系统，A、B 均可作为起始槽。只写目标槽固件和共享 super，全部成功后设置并复核启动槽。原 B 槽的逻辑分区会被覆盖。写入失败时请保持 fastboot 连接，排除错误后使用同一包重试。
+
+脚本保留 userdata 和 metadata，维持解锁状态。先确认设备和待刷固件的防回滚兼容性。设备报告非零 anti 时，需从同一底包版本的官方线刷包提取 `images/anti_version.txt` 并传入 `--anti-file 文件路径`。设备未报告的 anti 和补丁信息需自行核实。需要小米专用 CRC 列表的设备会停止写入。保留分区无法保证跨版本加密密钥与应用数据兼容。
 
 ## 保数据回官方
 
@@ -72,6 +79,6 @@ python3 check_return.py /path/to/installed-port.zip /path/to/new-bixi.zip
 
 检查以该移植包的 build.json 为准，核对机型、清除数据与降级标记、SDK、补丁日期、构建时间、整包签名、boot、vbmeta 和 vbmeta_system 回滚索引及 init_boot 是否存在。
 
-当前产物为实验性分区镜像，无法通过系统更新器直接安装。锁屏解密、应用数据迁移和回官方兼容性需按具体版本验证。移植包沿用原机启动环境，回官方全量包时需要为目标版本重新适配 KernelSU。
+当前产物为实验性分区镜像，无法通过系统更新器直接安装。锁屏解密、应用数据迁移和回官方兼容性需按具体版本验证。回官方全量包时需要为目标版本重新适配 KernelSU。
 
 参考 [Build_houji_port_rom](https://github.com/YuKongA/Build_houji_port_rom)、[Action_Build_ROM](https://github.com/Kyuofox/Action_Build_ROM)、[Android 版本绑定](https://source.android.com/docs/security/features/keystore/version-binding) 和 [OTA 全量升级](https://source.android.com/docs/core/ota/tools)。
