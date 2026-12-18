@@ -43,16 +43,24 @@ python3 build.py /path/to/bixi.zip /path/to/hongkong.zip
 
 ## 刷入范围
 
-适用于已解锁、当前为 A 槽、运行对应 bixi 底包且没有待合并快照的设备。完整 super 包为 A 槽分配数据，B 槽保留空逻辑分区。若使用过旧版 Bixi HyperOS Features，请先停用它，避免旧挂载遮盖内置文件。核对机型、槽位、底包、分区容量和文件摘要后，在 bootloader fastboot 模式下依次执行。
+适用于已解锁的 Xiaomi MIX Flip 2（bixi）。构建底包版本标明镜像来源。包内仅 A 槽包含系统数据，刷入后必须从 A 槽启动。
+
+刷入前在 bootloader fastboot 模式下运行 `fastboot getvar current-slot`，确认没有待合并的 OTA 快照，并核对机型、分区容量及文件摘要。
+
+- 当前为 A 槽时，确认现有启动镜像和固件兼容本包。使用构建底包对应的固件最便于核对。
+- 当前为 B 槽时，先核实 A 槽的 boot、init_boot、vendor_boot 等启动镜像、固件及所需的 KernelSU 补丁。B 槽的启动镜像和补丁不会随切槽迁移。若无法确认 A 槽可用，请先暂停刷入。写入 super 会覆盖原 B 槽的逻辑分区。
+
+使用过旧版 Bixi HyperOS Features 的设备请先停用该模块。确认以上条件后依次写入同一构建的镜像。
 
 ```sh
 fastboot flash super super.img
 fastboot flash vbmeta_system_a vbmeta_system.img
 fastboot flash vbmeta_a vbmeta.img
-fastboot reboot
 ```
 
-只在三次写入均成功后重启。保留现有 boot、init_boot、vendor_boot、userdata 和 metadata。已有 KernelSU 的设备沿用当前启动镜像。整包不含固件升级，需先匹配对应底包。
+三次写入均成功后，若当前为 B 槽，执行 `fastboot set_active a`。再次运行 `fastboot getvar current-slot`，确认返回 `a` 后执行 `fastboot reboot`。
+
+刷入命令保留现有 boot、init_boot、vendor_boot、userdata 和 metadata。跨固件版本及从 B 槽起刷的场景仍待实测。
 
 ## 保数据回官方
 

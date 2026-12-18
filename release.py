@@ -34,9 +34,9 @@ def prepare(package, folder):
     (folder / "SHA256SUMS.txt").write_text("".join(checksums))
     base = info["bixi"]["version"]
     donor = info["hongkong"]["version"]
-    notes = f"""适用于已解锁、当前为 A 槽且运行对应底包的 Xiaomi MIX Flip 2（bixi）。
+    notes = f"""适用于已解锁的 Xiaomi MIX Flip 2（bixi）。本包从 A 槽启动，刷入前请按 README 核对 A 槽启动镜像和固件兼容性。
 
-- 底包 `{base}`
+- 构建底包 `{base}`
 - 移植源 `{donor}`
 - 内置 {len(info['apps'])} 个应用更新，功能配置随系统加载。
 
