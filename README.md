@@ -11,7 +11,7 @@
 
 ## 本地构建
 
-准备 Python 3.11+、OpenSSL 3、curl、payload-dumper-go 2.1.0、带 LZ4 的 erofs-utils 1.9.4 和 Android SDK Build Tools（aapt2、apksigner 和 Java）。将工具加入 PATH，或用 ANDROID_HOME 指定 SDK。按底包、移植包的顺序指定 ZIP，文件名可以自定义。
+准备 Python 3.11+、OpenSSL 3、curl、payload-dumper-go 2.1.0、带 LZ4 的 erofs-utils 1.9.4、[lptools](https://github.com/sekaiacg/lptools/releases/tag/lptools-260109)（lpmake、lpdump、lpunpack、simg2img）和 Android SDK Build Tools（aapt2、apksigner 和 Java）。将工具加入 PATH，或用 ANDROID_HOME 指定 SDK。按底包、移植包的顺序指定 ZIP，文件名可以自定义。
 
 ```sh
 python3 build.py /path/to/bixi.zip /path/to/hongkong.zip
@@ -21,34 +21,38 @@ python3 build.py /path/to/bixi.zip /path/to/hongkong.zip
 
 当前适配相同 Android SDK 的全量 A/B 包。移植源安全补丁和 vbmeta_system 回滚索引须至少与底包相同。脚本会检查 SELinux 映射、EROFS 布局和分区容量。跨代系统或分区结构变化可能需要重新适配。
 
-## 产物
+## 一体包
 
-`out/bixi-<底包版本>_hongkong-<移植源版本>.zip` 包含以下内容。
+构建输出 `out/bixi-super-<底包版本>_hongkong-<移植源版本>.zip`，解压后使用 fastboot 刷入。应用和功能随系统加载，无需安装模块或运行应用安装脚本。
 
-- `build.json` 记录两包的版本、SHA-256、SDK、补丁日期、时间戳和移植后的回滚索引。
-- `port/` 和 `stock/` 分别包含移植版和底包的 system、system_ext、mi_ext、vbmeta_system、vbmeta。
-- `SHA256SUMS` 用于校验镜像。
+| 文件 | 内容 |
+| --- | --- |
+| super.img | Android sparse 镜像，包含全部 9 个逻辑分区 |
+| vbmeta.img、vbmeta_system.img | 本次构建配套的 AVB 校验信息 |
+| build.json | 两包来源、分区字节数、应用清单、功能配置与回滚索引 |
+| SHA256SUMS | 三张镜像的 SHA-256 |
 
-构建保持底包逻辑分区大小，重建 SHA-256 哈希树并省略 FEC。顶层 AVB 使用本地签名，替换 vbmeta_system 的链式公钥并更新 mi_ext 哈希树描述符。私钥保存在 work/port.pem，临时 Actions runner 每次生成新密钥。需要复用签名时请在同一本地环境保存密钥。
+物理 super 容量按 bixi 的 11 GiB 布局设置，采用 Virtual A/B。构建按每个镜像加上 AVB 后的大小分配逻辑分区，超过分区组上限时停止。打包后解开 sparse 镜像，读取两份槽位元数据并逐个提取 A 槽分区校验 SHA-256。
 
-## 应用与功能扩展
+- system 和 system_ext 来自 hongkong，扩展 SELinux 策略沿用 bixi。
+- product 基于 bixi 重建。按两份 OTA 的包名、路径、签名、versionCode 和依赖筛选单 APK，直接替换预装文件并移除对应的旧 oat 目录。设备上已有的应用更新可能优先加载。
+- mi_ext 写入版本信息、软件功能配置和匹配的 WPS 插件。AI 高清图标沿用底包的图标模型。保留原机相机、FlipHome、息屏、壁纸、桌面、折叠屏及硬件加速配置。
+- odm、vendor、vendor_dlkm、system_dlkm、mi_product 直接取自 bixi。
 
-每次构建会同时生成 `extras-<底包版本>_hongkong-<移植源版本>.zip`。构建只读取两份 OTA。应用来自 product 的 app、priv-app 和 data-app，保留原始 APK 签名。清单 `apps.json` 记录底包和移植源的 versionCode、来源路径及 SHA-256。
+重建的分区使用 SHA-256 哈希树，省略 FEC。本地签名密钥存放在 `work/port.pem`，临时 Actions runner 每次生成新密钥。
 
-筛选范围见 `apps.py`。同路径、同包名、签名一致且移植源更新的单 APK 才会入选。跳过增加必需共享库、依赖独立 lib 目录或含 Flip/Fold 版本标记的应用。相机、外屏桌面、系统桌面、息屏显示、壁纸、折叠工具及机型专属服务继续使用 bixi 版本。
+## 刷入范围
 
-在已经运行对应移植系统的 bixi 上，使用 Android SDK Platform Tools 和 Python 安装。将扩展包中的 `install_apps.py` 与 `features.zip` 解压到本地，保留原扩展 ZIP。第一条命令预览更新，第二条提交安装。
+适用于已解锁、当前为 A 槽、运行对应 bixi 底包且没有待合并快照的设备。完整 super 包为 A 槽分配数据，B 槽保留空逻辑分区。若使用过旧版 Bixi HyperOS Features，请先停用它，避免旧挂载遮盖内置文件。核对机型、槽位、底包、分区容量和文件摘要后，在 bootloader fastboot 模式下依次执行。
 
 ```sh
-python3 install_apps.py /path/to/extras.zip --serial SERIAL
-python3 install_apps.py /path/to/extras.zip --serial SERIAL --apply
+fastboot flash super super.img
+fastboot flash vbmeta_system_a vbmeta_system.img
+fastboot flash vbmeta_a vbmeta.img
+fastboot reboot
 ```
 
-安装时只更新主用户已启用且版本较低的应用。Android 会再次检查签名，多个应用通过同一个安装事务提交。已升级的应用独立于功能模块。
-
-在 KernelSU 管理器中安装 `features.zip` 后重启。模块从底包 XML 合并移植源提供的晕车缓解、二维码亮度限制、相册打印与截图分类、蓝牙配件及 AI 高清图标等开关。AI 高清图标要求底包包含图标插件和模型。WPS 插件随包校验签名及摘要。其他 NPU 插件沿用底包。实际功能依赖相应的应用版本、服务与外设。
-
-模块启动时校验机型、两边版本和原始文件摘要。更换系统时请同步更新模块。停用模块并重启可恢复原始配置。
+只在三次写入均成功后重启。保留现有 boot、init_boot、vendor_boot、userdata 和 metadata。已有 KernelSU 的设备沿用当前启动镜像。整包不含固件升级，需先匹配对应底包。
 
 ## 保数据回官方
 
@@ -60,6 +64,6 @@ python3 check_return.py /path/to/installed-port.zip /path/to/new-bixi.zip
 
 检查以该移植包的 build.json 为准，核对机型、清除数据与降级标记、SDK、补丁日期、构建时间、整包签名、boot、vbmeta 和 vbmeta_system 回滚索引及 init_boot 是否存在。
 
-当前产物为实验性分区镜像，无法通过系统更新器直接安装。回官方前先停用功能模块。锁屏解密、应用数据迁移和回官方兼容性需按具体版本验证。stock 只能还原对应分区。移植包沿用原机启动环境，回官方全量包时需要为目标版本重新适配 KernelSU。
+当前产物为实验性分区镜像，无法通过系统更新器直接安装。锁屏解密、应用数据迁移和回官方兼容性需按具体版本验证。移植包沿用原机启动环境，回官方全量包时需要为目标版本重新适配 KernelSU。
 
 参考 [Build_houji_port_rom](https://github.com/YuKongA/Build_houji_port_rom)、[Action_Build_ROM](https://github.com/Kyuofox/Action_Build_ROM)、[Android 版本绑定](https://source.android.com/docs/security/features/keystore/version-binding) 和 [OTA 全量升级](https://source.android.com/docs/core/ota/tools)。

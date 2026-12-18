@@ -31,6 +31,10 @@ jobs:
           echo 'bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11  dumper.tar.gz' | sha256sum -c
           tar -xzf dumper.tar.gz
           sudo install payload-dumper-go /usr/local/bin/
+          curl -fsSL https://github.com/sekaiacg/lptools/releases/download/lptools-260109/lptools-260109-Linux_x86_64.zip -o lp.zip
+          echo '9a72f2fbd04706f856be7264ffca6e0ecf9c23431a5cc815aa31634b76c5d7d5  lp.zip' | sha256sum -c
+          unzip -q lp.zip -d lp
+          sudo install lp/{lpmake,lpdump,lpunpack,simg2img} /usr/local/bin/
           git clone https://github.com/erofs/erofs-utils.git "$RUNNER_TEMP/erofs"
           cd "$RUNNER_TEMP/erofs"
           git checkout f36cadb5c563995ab3aa8572a60ed6b721b9557d
@@ -51,9 +55,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bixi-hongkong-experimental
-          path: |
-            out/bixi-*_hongkong-*.zip
-            out/extras-*_hongkong-*.zip
+          path: out/bixi-super-*_hongkong-*.zip
           compression-level: 0
           retention-days: 1
           if-no-files-found: error

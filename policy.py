@@ -47,7 +47,7 @@ def overlay(base, target):
         write_files(target, (".", "etc", "etc/selinux", "etc/selinux/mapping"), files)
 
 
-def sync_version(donor, target, version):
+def version_file(donor, target, version):
     path = "etc/build.prop"
     keys = {"ro.mi.os.version." + field for field in
             ("publish", "beta", "code", "name", "incremental")}
@@ -62,8 +62,7 @@ def sync_version(donor, target, version):
     lines = read_file(target, path).decode().splitlines()
     lines = [line for line in lines if line.partition("=")[0] not in keys]
     lines.extend(f"{key}={value}" for key, value in values.items())
-    content = ("\n".join(lines) + "\n").encode()
-    write_files(target, (".", "etc"), {path: ("system_file", content)})
+    return ("\n".join(lines) + "\n").encode()
 
 
 def write_files(target, directories, files):

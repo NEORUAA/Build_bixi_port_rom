@@ -1,4 +1,4 @@
-"""Build a version-bound KernelSU companion for bixi."""
+"""Select software features for the bixi product and mi_ext filesystems."""
 import hashlib
 import io
 import json
@@ -83,12 +83,8 @@ def has_icon_model(root):
     return False
 
 
-def module(output, base, donor, info):
-    base_id = info["bixi"]["version"]
-    donor_id = info["hongkong"]["version"]
-    files = {}
-    mounts = {}
-    checks = {}
+def integrated(base, donor):
+    changes = {"product": {}, "mi_ext": {}}
     enabled = []
     ai = Path("mix/product/ai/taiyi")
     configs = [
@@ -102,61 +98,17 @@ def module(output, base, donor, info):
         incoming = donor / part / path.replace("bixi.xml", "hongkong.xml")
         if not original.exists() or not incoming.exists():
             continue
-        xml, changes = merge(original, incoming, keys, part == "mix")
-        if changes:
-            enabled.extend(changes)
-            target = "/product/" + path if part == "prod" else "/" + path
-            files[path] = xml
-            checks[target] = apps.sha(original)
-            mounts[target] = path
+        xml, selected = merge(original, incoming, keys, part == "mix")
+        if selected:
+            enabled.extend(selected)
+            partition = "product" if part == "prod" else "mi_ext"
+            changes[partition][path] = xml
     if all((root / ai / "config/wps.json").exists() for root in (base, donor)):
         with tempfile.TemporaryDirectory() as temp:
-            old, original, cert = wps(base / ai, Path(temp) / "old.apk")
+            old, _, cert = wps(base / ai, Path(temp) / "old.apk")
             new, incoming, other = wps(donor / ai, Path(temp) / "new.apk")
         if new["version"] > old["version"] and cert == other and old["entry"] == new["entry"]:
             enabled.append(f"wps-v{new['version']}")
-            config = "config/wps.json"
-            files[config] = (donor / ai / config).read_bytes()
-            files[str(incoming.relative_to(donor / ai))] = incoming.read_bytes()
-            files[str(original.relative_to(base / ai))] = original.read_bytes()
-            # Both mi_ext mount points share a propagation group on bixi.
-            path = "/mi_ext/product/ai/taiyi/"
-            checks[path + config] = apps.sha(base / ai / config)
-            checks[path + str(original.relative_to(base / ai))] = apps.sha(original)
-            mounts[path + "plugin/wps"] = "plugin/wps"
-            mounts[path + config] = config
-    lines = [
-        "#!/system/bin/sh",
-        'cd "${0%/*}" || exit 1',
-        "umask 022",
-        "rm -f active",
-        '[ "$(getprop ro.product.device)" = bixi ] || exit 0',
-        f'[ "$(getprop ro.product.build.version.incremental)" = "{base_id}" ] || exit 0',
-        f'[ "$(getprop ro.mi.os.version.incremental)" = "{donor_id}" ] || exit 0',
-        "sha256sum -c originals.sha256 >/dev/null || exit 0",
-        "mounted=''",
-        "while read -r file target; do",
-        '    if ! mount -o bind "$PWD/files/$file" "$target"; then',
-        '        for path in $mounted; do umount "$path"; done',
-        "        exit 1",
-        "    fi",
-        '    mounted="$target $mounted"',
-        "done < mounts",
-        "touch active",
-    ]
-    with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr("module.prop", f"""id=bixi_port_features
-name=Bixi HyperOS Features
-version={donor_id}
-versionCode={info['hongkong']['timestamp']}
-author=NEORUAA
-description={base_id} + {donor_id} | {', '.join(enabled)}
-""")
-        archive.writestr("skip_mount", "")
-        archive.writestr("post-fs-data.sh", "\n".join(lines) + "\n")
-        archive.writestr("customize.sh", "set_perm_recursive \"$MODPATH/files\" 0 0 0755 0644 u:object_r:system_file:s0\n")
-        archive.writestr("originals.sha256", "".join(f"{h}  {p}\n" for p, h in checks.items()))
-        archive.writestr("mounts", "".join(f"{file} {p}\n" for p, file in mounts.items()))
-        for path, data in files.items():
-            archive.writestr("files/" + path, data)
-    print("Features:", enabled)
+            for path in (donor / ai / "config/wps.json", incoming):
+                changes["mi_ext"][str(path.relative_to(donor / "mix"))] = path.read_bytes()
+    return changes, enabled

@@ -2,7 +2,6 @@ import argparse
 import base64
 import hashlib
 import json
-import os
 import re
 from pathlib import Path
 import shutil
@@ -12,13 +11,15 @@ import tempfile
 import zipfile
 
 import apps
+import erofs
+import super_image
 import features
 import ota
 import policy
 
 WORK = Path("work")
 AVB = WORK / "avbtool.py"
-PARTS = ("system", "system_ext", "vbmeta_system", "vbmeta", "mi_ext")
+PARTS = ("super", "vbmeta_system", "vbmeta")
 
 
 def digest(path):
@@ -70,19 +71,8 @@ def version(props):
     return value
 
 
-def rebuild(part, dest, base, donor, props):
-    image = dest / (part + ".img")
-    source = (base if part == "mi_ext" else donor) / image.name
-    size = (base / image.name).stat().st_size
-    shutil.copyfile(source, image)
-    avb("erase_footer", "--image", image)
-    if part == "system_ext":
-        policy.overlay(base / image.name, image)
-        policy.restore_root_label(source, image)
-    elif part == "mi_ext":
-        policy.sync_version(donor / image.name, image, version(props))
-        policy.restore_root_label(source, image)
-        props = properties(base, "vbmeta.img")
+def seal(image, source, props):
+    part = image.stem
     run("fsck.erofs", "--extract", image)
     prefix = f"com.android.build.{part}."
     arguments = []
@@ -92,10 +82,9 @@ def rebuild(part, dest, base, donor, props):
     if prefix + "security_patch" not in props:
         raise ValueError(f"Missing patch level: {part}")
     avb("add_hashtree_footer", "--image", image, "--partition_name", part,
-        "--partition_size", str(size), "--hash_algorithm", "sha256",
+        "--hash_algorithm", "sha256",
         "--do_not_generate_fec", "--salt", digest(source), *arguments)
-    if image.stat().st_size != size:
-        raise ValueError(f"Size mismatch: {part}")
+    avb("verify_image", "--image", image)
 
 
 def sign(dest, base, indexes):
@@ -107,13 +96,11 @@ def sign(dest, base, indexes):
     common = ["--algorithm", "SHA256_RSA4096", "--key", key, "--padding_size", "4096"]
     child = dest / "vbmeta_system.img"
     product = dest / "product.img"
-    os.link(base / product.name, product)
     avb("make_vbmeta_image", *common, "--output", child, "--rollback_index", str(indexes["vbmeta_system"]),
         "--include_descriptors_from_image", product,
         "--include_descriptors_from_image", dest / "system.img",
         "--include_descriptors_from_image", dest / "system_ext.img")
     avb("verify_image", "--image", child, "--key", key)
-    product.unlink()
 
     # Preserve all hardware descriptors except the rebuilt mi_ext hash tree.
     import avbtool
@@ -141,22 +128,43 @@ def sign(dest, base, indexes):
         raise ValueError("Unexpected changes to bixi AVB descriptors")
 
 
-def package_extras(base, donor, dest, info):
+def rebuild(base, donor, dest, info, props):
     for root in (base, donor):
         for part, folder in (("product", "prod"), ("mi_ext", "mix")):
             run("fsck.erofs", "--no-preserve", f"--extract={root / folder}", root / f"{part}.img")
-    items = apps.select(base / "prod", donor / "prod")
-    print(f"Selected {len(items)} signed updates")
-    features.module(dest / "features.zip", base, donor, info)
-    name = f"extras-{info['bixi']['version']}_hongkong-{info['hongkong']['version']}.zip"
-    with zipfile.ZipFile(dest / name, "w") as archive:
-        apps.write_apps(archive, donor / "prod", info, items)
-        archive.write(dest / "features.zip", "features.zip")
-        archive.write("install_apps.py")
-    with zipfile.ZipFile(dest / name) as archive:
-        if archive.testzip() is not None:
-            raise ValueError("Extras ZIP verification failed")
-    return dest / name
+    changes, info["features"] = features.integrated(base, donor)
+    changes["mi_ext"]["etc/build.prop"] = policy.version_file(
+        donor / "mi_ext.img", base / "mi_ext.img", version(props))
+    info["apps"] = apps.select(base / "prod", donor / "prod")
+    removals = []
+    for item in info["apps"]:
+        path = item["path"]
+        changes["product"][path] = donor / "prod" / path
+        removals.append(str(Path(path).parent / "oat"))
+    print(f"Integrating {len(info['apps'])} signed upgrades")
+    for part, folder in (("mi_ext", "mix"), ("product", "prod")):
+        image = dest / f"{part}.img"
+        erofs.repack(base / image.name, base / folder, image, changes[part],
+                     removals if part == "product" else [])
+        for path, data in changes[part].items():
+            expected = data if isinstance(data, bytes) else data.read_bytes()
+            if policy.read_file(image, path) != expected:
+                raise ValueError(f"Incorrect content: {path}")
+        for root in (base, donor):
+            shutil.rmtree(root / folder)
+        source_props = properties(base, "vbmeta.img") if part == "mi_ext" else properties(base)
+        seal(image, base / image.name, source_props)
+    for part in ("system", "system_ext"):
+        if props[f"com.android.build.{part}.security_patch"] != info["hongkong"]["patch"]:
+            raise ValueError(f"Inconsistent donor patch level: {part}")
+        image = dest / f"{part}.img"
+        source = donor / image.name
+        shutil.copyfile(source, image)
+        avb("erase_footer", "--image", image)
+        if part == "system_ext":
+            policy.overlay(base / image.name, image)
+            policy.restore_root_label(source, image)
+        seal(image, source, props)
 
 
 def package_images(base, donor, dest, info):
@@ -170,31 +178,28 @@ def package_images(base, donor, dest, info):
         raise ValueError("Donor vbmeta_system rollback index is lower than the base")
     indexes["vbmeta_system"] = donor_index
     info["rollback"] = indexes
-    for part in ("system", "system_ext"):
-        if props[f"com.android.build.{part}.security_patch"] != info["hongkong"]["patch"]:
-            raise ValueError(f"Inconsistent donor patch level: {part}")
-        rebuild(part, dest, base, donor, props)
-    rebuild("mi_ext", dest, base, donor, props)
+    rebuild(base, donor, dest, info, props)
     sign(dest, base, indexes)
+    info["partitions"] = super_image.pack(base, dest)
+    publish(dest, info)
+
+
+def publish(dest, info):
     output = Path("out")
     output.mkdir(exist_ok=True)
-    name = f"bixi-{info['bixi']['version']}_hongkong-{info['hongkong']['version']}.zip"
+    name = f"bixi-super-{info['bixi']['version']}_hongkong-{info['hongkong']['version']}.zip"
     package = dest / name
     with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_STORED) as archive:
         archive.writestr("build.json", json.dumps(info, indent=2))
         checksums = []
-        for folder, root in (("port", dest), ("stock", base)):
-            for part in PARTS:
-                path = root / (part + ".img")
-                member = folder + "/" + path.name
-                archive.write(path, member)
-                checksums.append(f"{digest(path)}  {member}\n")
+        for part in PARTS:
+            path = dest / f"{part}.img"
+            archive.write(path, path.name)
+            checksums.append(f"{digest(path)}  {path.name}\n")
         archive.writestr("SHA256SUMS", "".join(checksums))
     with zipfile.ZipFile(package) as archive:
         if archive.testzip() is not None:
             raise ValueError("ZIP verification failed")
-    extras = package_extras(base, donor, dest, info)
-    extras.replace(output / extras.name)
     package.replace(output / name)
     print(output / name)
 
@@ -211,7 +216,7 @@ def main(base_zip, donor_zip):
         dest = Path(temp)
         base = dest / "bixi"
         donor = dest / "hongkong"
-        info["bixi"]["sha256"] = ota.extract(base_zip, base, (*PARTS, "product", "boot"))
+        info["bixi"]["sha256"] = ota.extract(base_zip, base, (*super_image.HARDWARE, *super_image.SYSTEM, "boot", "vbmeta", "vbmeta_system"))
         info["hongkong"]["sha256"] = ota.extract(donor_zip, donor, ("system", "system_ext", "vbmeta_system", "mi_ext", "product"))
         package_images(base, donor, dest, info)
 

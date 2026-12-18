@@ -1,7 +1,6 @@
 """Select signed HyperOS app upgrades from extracted product partitions."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -26,7 +25,7 @@ com.xiaomi.mi_connect_service com.xiaomi.mirror com.miui.carlink com.miui.notifi
 com.miui.voiceassist com.xiaomi.mibrain.speech com.miui.voicetrigger com.miui.themestore
 com.android.thememanager com.android.quicksearchbox cn.wps.moffice_eng.xiaomi.lite
 com.miui.greenguard com.miui.yellowpage com.miui.video com.xiaomi.macro
-com.miui.bugreport com.miui.guardprovider com.miui.packageinstaller
+com.miui.bugreport com.miui.guardprovider com.miui.packageinstaller miui.systemui.plugin
 """.split())
 
 
@@ -93,15 +92,3 @@ def select(base, donor):
     with ThreadPoolExecutor(max_workers=4) as workers:
         results = workers.map(inspect, sorted(donor.glob("*app/*/*.apk")))
         return [item for item in results if item]
-
-
-def write_apps(archive, donor, info, items):
-    device = {
-        "ro.product.device": "bixi",
-        "ro.product.build.version.incremental": info["bixi"]["version"],
-        "ro.mi.os.version.incremental": info["hongkong"]["version"],
-        "ro.system.build.version.incremental": info["hongkong"]["build"],
-    }
-    archive.writestr("apps.json", json.dumps({"device": device, "apps": items}, indent=2))
-    for app in items:
-        archive.write(donor / app["path"], "apps/" + app["package"] + ".apk")
