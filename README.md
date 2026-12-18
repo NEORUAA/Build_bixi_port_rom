@@ -7,7 +7,7 @@
 | bixi | MIX Flip 2 | 目标分区大小、product、扩展策略、启动链描述及原版镜像 |
 | hongkong | 小米 18 Pro | system、system_ext、框架和 SystemUI |
 
-保留 bixi 的 FlipHome、相机、mi_ext 和机型标识。设置里的整机版本可能仍显示 bixi 版本，框架版本可查 `ro.system.build.version.incremental`。
+保留 bixi 的 FlipHome、相机、指纹、折叠屏配置和机型标识。构建时从 hongkong 的 mi_ext 同步 HyperOS 版本号、名称、代号、Beta 和发布标记。底包版本可查 `ro.product.build.version.incremental`，框架版本可查 `ro.system.build.version.incremental`。
 
 ## 本地构建
 
@@ -26,10 +26,10 @@ python3 build.py /path/to/bixi.zip /path/to/hongkong.zip
 `out/bixi-<底包版本>_hongkong-<移植源版本>.zip` 包含以下内容。
 
 - `build.json` 记录两包的版本、SHA-256、SDK、补丁日期、时间戳和移植后的回滚索引。
-- `port/` 和 `stock/` 分别包含移植版和底包的 system、system_ext、vbmeta_system、vbmeta。
+- `port/` 和 `stock/` 分别包含移植版和底包的 system、system_ext、mi_ext、vbmeta_system、vbmeta。
 - `SHA256SUMS` 用于校验镜像。
 
-构建保持底包逻辑分区大小，重建 SHA-256 哈希树并省略 FEC。顶层 AVB 使用本地签名，替换 vbmeta_system 的链式公钥。私钥保存在 work/port.pem，临时 Actions runner 每次生成新密钥。需要复用签名时请在同一本地环境保存密钥。
+构建保持底包逻辑分区大小，重建 SHA-256 哈希树并省略 FEC。顶层 AVB 使用本地签名，替换 vbmeta_system 的链式公钥并更新 mi_ext 哈希树描述符。私钥保存在 work/port.pem，临时 Actions runner 每次生成新密钥。需要复用签名时请在同一本地环境保存密钥。
 
 ## 保数据回官方
 

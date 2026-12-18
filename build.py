@@ -16,7 +16,7 @@ import policy
 
 WORK = Path("work")
 AVB = WORK / "avbtool.py"
-PARTS = ("system", "system_ext", "vbmeta_system", "vbmeta")
+PARTS = ("system", "system_ext", "vbmeta_system", "vbmeta", "mi_ext")
 
 
 def digest(path):
@@ -53,10 +53,10 @@ def parse(path):
     return descriptors
 
 
-def properties(folder):
+def properties(folder, image="vbmeta_system.img"):
     import avbtool
 
-    return {d.key: d.value.decode() for d in parse(folder / "vbmeta_system.img")
+    return {d.key: d.value.decode() for d in parse(folder / image)
             if isinstance(d, avbtool.AvbPropertyDescriptor)}
 
 
@@ -70,13 +70,17 @@ def version(props):
 
 def rebuild(part, dest, base, donor, props):
     image = dest / (part + ".img")
-    source = donor / image.name
+    source = (base if part == "mi_ext" else donor) / image.name
     size = (base / image.name).stat().st_size
     shutil.copyfile(source, image)
     avb("erase_footer", "--image", image)
     if part == "system_ext":
         policy.overlay(base / image.name, image)
         policy.restore_root_label(source, image)
+    elif part == "mi_ext":
+        policy.sync_version(donor / image.name, image, version(props))
+        policy.restore_root_label(source, image)
+        props = properties(base, "vbmeta.img")
     run("fsck.erofs", "--extract", image)
     prefix = f"com.android.build.{part}."
     arguments = []
@@ -109,14 +113,24 @@ def sign(dest, base, indexes):
     avb("verify_image", "--image", child, "--key", key)
     product.unlink()
 
-    # Only change the chained key for vbmeta_system. Keep boot and recovery keys.
+    # Preserve all hardware descriptors except the rebuilt mi_ext hash tree.
+    import avbtool
+
+    handler = avbtool.ImageHandler(str(dest / "mi_ext.img"), read_only=True)
+    entries = avbtool.Avb()._parse_image(handler)[2]
+    updated, = [d for d in entries if getattr(d, "partition_name", "") == "mi_ext"]
     original = base / "vbmeta.img"
     descriptors = parse(original)
     chain, = [d for d in descriptors if getattr(d, "partition_name", "") == "vbmeta_system"]
     before = chain.encode()
     chain.public_key = public.read_bytes()
     template = dest / "template.img"
-    template.write_bytes(original.read_bytes().replace(before, chain.encode(), 1))
+    data = original.read_bytes().replace(before, chain.encode(), 1)
+    old, = [d for d in descriptors if getattr(d, "partition_name", "") == "mi_ext"]
+    if len(old.encode()) != len(updated.encode()) or data.count(old.encode()) != 1:
+        raise ValueError("Unexpected mi_ext descriptor layout")
+    template.write_bytes(data.replace(old.encode(), updated.encode(), 1))
+    descriptors[descriptors.index(old)] = updated
     top = dest / "vbmeta.img"
     avb("make_vbmeta_image", *common, "--output", top, "--rollback_index",
         str(indexes["vbmeta"]), "--include_descriptors_from_image", template)
@@ -140,6 +154,7 @@ def package_images(base, donor, dest, info):
         if props[f"com.android.build.{part}.security_patch"] != info["hongkong"]["patch"]:
             raise ValueError(f"Inconsistent donor patch level: {part}")
         rebuild(part, dest, base, donor, props)
+    rebuild("mi_ext", dest, base, donor, props)
     sign(dest, base, indexes)
     output = Path("out")
     output.mkdir(exist_ok=True)
@@ -175,7 +190,7 @@ def main(base_zip, donor_zip):
         base = dest / "bixi"
         donor = dest / "hongkong"
         info["bixi"]["sha256"] = ota.extract(base_zip, base, (*PARTS, "product", "boot"))
-        info["hongkong"]["sha256"] = ota.extract(donor_zip, donor, ("system", "system_ext", "vbmeta_system"))
+        info["hongkong"]["sha256"] = ota.extract(donor_zip, donor, ("system", "system_ext", "vbmeta_system", "mi_ext"))
         package_images(base, donor, dest, info)
 
 

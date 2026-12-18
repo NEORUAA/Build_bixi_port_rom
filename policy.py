@@ -37,10 +37,39 @@ def overlay(base, target):
     if mappings != mapping_files(target):
         raise ValueError("SELinux mapping sets differ; review vendor compatibility")
     labels = POLICY | {"mapping/" + name: "system_file" for name in mappings}
-    data = io.BytesIO()
     files = {}
+    for name, label in labels.items():
+        path = "etc/selinux/" + name
+        content = read_file(base, path)
+        if content != read_file(target, path):
+            files[path] = (label, content)
+    if files:
+        write_files(target, (".", "etc", "etc/selinux", "etc/selinux/mapping"), files)
+
+
+def sync_version(donor, target, version):
+    path = "etc/build.prop"
+    keys = {"ro.mi.os.version." + field for field in
+            ("publish", "beta", "code", "name", "incremental")}
+    keys.add("ro.build.version.incremental")
+    values = {}
+    for line in read_file(donor, path).decode().splitlines():
+        key, _, value = line.partition("=")
+        if key in keys:
+            values[key] = value
+    if values.keys() != keys or values["ro.mi.os.version.incremental"] != version:
+        raise ValueError("Missing or inconsistent donor HyperOS properties")
+    lines = read_file(target, path).decode().splitlines()
+    lines = [line for line in lines if line.partition("=")[0] not in keys]
+    lines.extend(f"{key}={value}" for key, value in values.items())
+    content = ("\n".join(lines) + "\n").encode()
+    write_files(target, (".", "etc"), {path: ("system_file", content)})
+
+
+def write_files(target, directories, files):
+    data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for directory in (".", "etc", "etc/selinux", "etc/selinux/mapping"):
+        for directory in directories:
             info = tarfile.TarInfo(directory)
             info.type = tarfile.DIRTYPE
             info.mode = 0o755
@@ -48,22 +77,15 @@ def overlay(base, target):
             if directory != ".":
                 info.pax_headers["SCHILY.xattr.security.selinux"] = "u:object_r:system_file:s0\0"
             archive.addfile(info)
-        for name, label in labels.items():
-            path = "etc/selinux/" + name
-            content = read_file(base, path)
-            if content == read_file(target, path):
-                continue
-            files[path] = content
+        for path, (label, content) in files.items():
             info = tarfile.TarInfo(path)
             info.size = len(content)
             info.mtime = 1230768000
             info.pax_headers["SCHILY.xattr.security.selinux"] = f"u:object_r:{label}:s0\0"
             archive.addfile(info, io.BytesIO(content))
-    if not files:
-        return
     subprocess.run(["mkfs.erofs", "--incremental=data", "--tar=f", "-zlz4hc",
                     "-T1230768000", "-b4096", target], input=data.getvalue(), check=True)
-    for path, content in files.items():
+    for path, (_, content) in files.items():
         if read_file(target, path) != content:
             raise ValueError(f"Failed to restore {path}")
 
