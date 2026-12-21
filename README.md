@@ -51,23 +51,28 @@ Windows 双击 `flash_keep_data.bat`，macOS 和 Linux 在解压目录运行 `sh
 
 ```sh
 python3 flash.py --verify-only
-python3 flash.py --check --mode ksu
-python3 flash.py --mode ksu
+python3 flash.py --check --mode update
+python3 flash.py --mode update
 ```
 
 第一条只校验包，第二条连接设备预检，第三条列出写入计划，输入 `FLASH` 后开始。多设备时加 `--serial SERIAL`。需要停留在 fastboot 时加 `--no-reboot`。
 
-| 模式 | init_boot 处理 |
+| 模式 | 写入范围 |
 | --- | --- |
-| ksu | 使用本次底包修补的官方 KernelSU LKM 镜像，适合跨槽或更换底包 |
-| stock | 使用底包原版，原有 init_boot Root 会失效 |
-| keep | 目标槽与当前槽相同，且现有补丁来自完全相同的底包时跳过 init_boot，需输入底包版本确认 |
+| update | 同槽默认模式，只更新 super 和配套的两张 vbmeta，保留现有固件和 KernelSU |
+| ksu | 更新系统及目标槽固件，使用本次底包修补的 KernelSU LKM 镜像 |
+| stock | 更新系统及目标槽固件，使用原厂 init_boot，原有 Root 会失效 |
+| keep | 同槽更新系统及固件，跳过 init_boot，适用于现有补丁与目标内核兼容的设备 |
 
 构建从签名 OTA 获取物理分区清单，从 boot 内核识别 KMI，使用 ksud 修补同一底包的 init_boot。新增未知分区或无法识别内核时会停止构建，待核对兼容性。包内两张 vbmeta 来自本次移植签名。官方线刷包独有的分区镜像不会从其他版本补入。
 
-脚本从构建清单读取目标槽。当前布局在 A 槽放置系统，A、B 均可作为起始槽。只写目标槽固件和共享 super，全部成功后设置并复核启动槽。原 B 槽的逻辑分区会被覆盖。写入失败时请保持 fastboot 连接，排除错误后使用同一包重试。
+线刷只读取机型和当前槽位，不比较手机现有版本。当前包从 A 槽启动。从 B 槽刷入时选择 ksu 或 stock，脚本写入目标槽并在成功后切槽。重写共享 super 会覆盖原 B 槽逻辑分区。脚本保留 userdata 和 metadata。跨版本刷写前请自行确认固件和防回滚兼容性。写入失败时保持 fastboot 连接，排除错误后重试。
 
-脚本保留 userdata 和 metadata，维持解锁状态。先确认设备和待刷固件的防回滚兼容性。设备报告非零 anti 时，需从同一底包版本的官方线刷包提取 `images/anti_version.txt` 并传入 `--anti-file 文件路径`。设备未报告的 anti 和补丁信息需自行核实。需要小米专用 CRC 列表的设备会停止写入。保留分区无法保证跨版本加密密钥与应用数据兼容。
+旧版线刷包可在仓库目录运行新版脚本，保留解压目录中的原始文件以供校验。
+
+```sh
+python3 flash.py --package-dir /path/to/extracted-rom --mode update
+```
 
 ## 保数据回官方
 
